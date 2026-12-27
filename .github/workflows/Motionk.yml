@@ -1,5 +1,5 @@
 
-name: Motion Gun - APK Builder
+name: Motion Gun APK Builder
 
 on:
   workflow_dispatch:
@@ -11,59 +11,101 @@ permissions:
 
 jobs:
   build:
+    name: Build Motion Gun APK
     runs-on: ubuntu-latest
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
-      - name: Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle without wrapper
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
 
-      - name: Locate Android project
-        id: project
-        shell: bash
+      - name: Extract game ZIP
         run: |
-          SETTINGS=$(find . -type f \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -not -path './.git/*' | head -n 1)
+          ZIP=$(find . -maxdepth 3 -type f \
+            -iname 'Motion-gun-ready-to-build.zip' | head -1)
 
-          if [ -z "$SETTINGS" ]; then
-            echo "ERROR: Android settings.gradle not found."
-            echo "Repository contents:"
-            find . -maxdepth 4 -type f | head -150
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: Game ZIP not found"
             exit 1
           fi
 
-          ROOT=$(dirname "$SETTINGS")
-          echo "dir=$ROOT" >> "$GITHUB_OUTPUT"
-          echo "Found project at: $ROOT"
-          ls -la "$ROOT"
+          mkdir -p "$RUNNER_TEMP/motion-project"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/motion-project"
+
+          echo "ZIP extracted successfully"
+          find "$RUNNER_TEMP/motion-project" \
+            -maxdepth 4 -type f | head -100
+
+      - name: Locate Android project
+        id: project
+        run: |
+          ROOT="$RUNNER_TEMP/motion-project"
+
+          SETTINGS=$(find "$ROOT" -type f \
+            \( -name settings.gradle \
+            -o -name settings.gradle.kts \) | head -1)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: No Android Gradle project found in ZIP"
+            echo "ZIP contents:"
+            find "$ROOT" -maxdepth 5 -type f | head -200
+            exit 1
+          fi
+
+          DIR=$(dirname "$SETTINGS")
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+          echo "Android project found: $DIR"
+          ls -la "$DIR"
 
       - name: Accept Android licenses
-        shell: bash
         run: |
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager | sort -V | tail -n 1)
+            -type f -name sdkmanager | sort -V | tail -1)
+
           yes | bash "$SDKMANAGER" --licenses || true
 
-      - name: Build APK
+      - name: Build Android APK
         working-directory: ${{ steps.project.outputs.dir }}
-        run: gradle assembleDebug --stacktrace
+        run: |
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
 
-      - name: Find and upload APK
+      - name: Collect APK
+        run: |
+          mkdir -p "$RUNNER_TEMP/apk"
+
+          APK=$(find "${{ steps.project.outputs.dir }}" \
+            -type f -path '*/build/outputs/apk/debug/*.apk' \
+            | head -1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK was not generated"
+            exit 1
+          fi
+
+          cp "$APK" "$RUNNER_TEMP/apk/MotionGun.apk"
+          ls -lh "$RUNNER_TEMP/apk/MotionGun.apk"
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: MotionGun-debug
-          path: |
-            **/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          name: MotionGun-Android-APK
+          path: ${{ runner.temp }}/apk/MotionGun.apk
           retention-days: 7
