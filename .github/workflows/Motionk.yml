@@ -1,0 +1,69 @@
+
+name: Motion Gun - APK Builder
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle without wrapper
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Locate Android project
+        id: project
+        shell: bash
+        run: |
+          SETTINGS=$(find . -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -not -path './.git/*' | head -n 1)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: Android settings.gradle not found."
+            echo "Repository contents:"
+            find . -maxdepth 4 -type f | head -150
+            exit 1
+          fi
+
+          ROOT=$(dirname "$SETTINGS")
+          echo "dir=$ROOT" >> "$GITHUB_OUTPUT"
+          echo "Found project at: $ROOT"
+          ls -la "$ROOT"
+
+      - name: Accept Android licenses
+        shell: bash
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)
+          yes | bash "$SDKMANAGER" --licenses || true
+
+      - name: Build APK
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: gradle assembleDebug --stacktrace
+
+      - name: Find and upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MotionGun-debug
+          path: |
+            **/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
